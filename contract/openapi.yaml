@@ -1,0 +1,518 @@
+openapi: 3.0.3
+info:
+  title: mailguard-health API
+  version: 0.1.0
+  description: |
+    Contract between the dashboard and the backend. Written from section 8 of the system design
+    plus the additions of 2026-12-28 (GET /me, CSRF delivery, paging, error codes).
+    The dashboard mocks and the FastAPI backend must both follow this file.
+    Any difference between this file and the backend's generated openapi.json is a bug in one of them.
+servers:
+  - url: http://localhost:8000
+security:
+  - cookieAuth: []
+tags:
+  - name: auth
+  - name: alerts
+  - name: audit
+  - name: admin
+  - name: models
+paths:
+  /login:
+    post:
+      tags: [auth]
+      operationId: login
+      summary: Start a session (anyone)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LoginRequest' }
+      responses:
+        '200':
+          description: Signed in. Sets the HttpOnly session cookie and a readable csrf_token cookie.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Me' }
+        '401': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+        '423': { $ref: '#/components/responses/Error' }
+  /logout:
+    post:
+      tags: [auth]
+      operationId: logout
+      summary: End the session (signed-in users)
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+      responses:
+        '204': { description: Signed out. The session is revoked. }
+        '401': { $ref: '#/components/responses/Error' }
+  /me:
+    get:
+      tags: [auth]
+      operationId: getMe
+      summary: Current user and account type (any signed-in user)
+      responses:
+        '200':
+          description: The signed-in user
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Me' }
+        '401': { $ref: '#/components/responses/Error' }
+  /alerts:
+    get:
+      tags: [alerts]
+      operationId: listAlerts
+      summary: Ranked list of flagged emails (analyst, admin)
+      parameters:
+        - { name: band, in: query, schema: { $ref: '#/components/schemas/Band' } }
+        - { name: threat_type, in: query, schema: { $ref: '#/components/schemas/ThreatType' } }
+        - { name: status, in: query, schema: { $ref: '#/components/schemas/Status' } }
+        - { name: page, in: query, schema: { type: integer, minimum: 1, default: 1 } }
+        - { name: page_size, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 25 } }
+      responses:
+        '200':
+          description: One page, sorted by severity, highest first
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AlertPage' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+  /alerts/{id}:
+    get:
+      tags: [alerts]
+      operationId: getAlert
+      summary: Detail and reason (analyst, admin)
+      parameters:
+        - { $ref: '#/components/parameters/AlertId' }
+      responses:
+        '200':
+          description: The alert
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AlertDetail' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /alerts/{id}/release:
+    post:
+      tags: [alerts]
+      operationId: releaseAlert
+      summary: Release a held email, note required (analyst, admin). Never deletes.
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+      parameters:
+        - { $ref: '#/components/parameters/AlertId' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DecisionRequest' }
+      responses:
+        '200':
+          description: The alert after the decision
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AlertDetail' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /alerts/{id}/confirm:
+    post:
+      tags: [alerts]
+      operationId: confirmAlert
+      summary: Confirm a threat, note required (analyst, admin). Never deletes.
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+      parameters:
+        - { $ref: '#/components/parameters/AlertId' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DecisionRequest' }
+      responses:
+        '200':
+          description: The alert after the decision
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AlertDetail' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /audit:
+    get:
+      tags: [audit]
+      operationId: listAudit
+      summary: Read the audit log (auditor, admin)
+      parameters:
+        - { name: user, in: query, schema: { type: string } }
+        - { name: action, in: query, schema: { type: string } }
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+        - { name: page, in: query, schema: { type: integer, minimum: 1, default: 1 } }
+        - { name: page_size, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 25 } }
+      responses:
+        '200':
+          description: One page, newest first
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuditPage' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+  /audit/verify:
+    get:
+      tags: [audit]
+      operationId: verifyAudit
+      summary: Re-check the audit log hash chain (auditor, admin)
+      responses:
+        '200':
+          description: Result of recomputing the chain
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuditVerifyResult' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+  /users:
+    get:
+      tags: [admin]
+      operationId: listUsers
+      summary: List dashboard accounts (admin)
+      responses:
+        '200':
+          description: All accounts
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/UserAccount' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+    post:
+      tags: [admin]
+      operationId: createUser
+      summary: Create a dashboard account (admin)
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UserCreate' }
+      responses:
+        '201':
+          description: The new account
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UserAccount' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /users/{id}:
+    patch:
+      tags: [admin]
+      operationId: updateUser
+      summary: Change account type, lock or unlock (admin)
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UserPatch' }
+      responses:
+        '200':
+          description: The updated account
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UserAccount' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /roles:
+    get:
+      tags: [admin]
+      operationId: listRoles
+      summary: Read the role-access table (admin)
+      responses:
+        '200':
+          description: One row per staff role
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/StaffRole' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+    put:
+      tags: [admin]
+      operationId: updateRoles
+      summary: Replace the role-access table (admin)
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: array
+              items: { $ref: '#/components/schemas/StaffRole' }
+      responses:
+        '200':
+          description: The saved table
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/StaffRole' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /models:
+    get:
+      tags: [models]
+      operationId: listModels
+      summary: Results for v1, v2 and v3 (analyst, auditor, admin)
+      responses:
+        '200':
+          description: One row per model version. Unmeasured values are null.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/ModelResult' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+  /emails/ingest:
+    post:
+      tags: [admin]
+      operationId: ingestEmail
+      summary: Add an email from an uploaded .eml file (admin or the mail poller)
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: { type: string, format: binary }
+      responses:
+        '202':
+          description: Accepted for scoring. Scoring failure holds the email for review.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/IngestResult' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+components:
+  securitySchemes:
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: session
+      description: HttpOnly, Secure, SameSite=Strict. Never readable by the dashboard.
+    csrfHeader:
+      type: apiKey
+      in: header
+      name: X-CSRF-Token
+      description: Must equal the csrf_token cookie set at login (double submit).
+  parameters:
+    AlertId:
+      name: id
+      in: path
+      required: true
+      schema: { type: integer }
+  responses:
+    Error:
+      description: |
+        Error. Statuses: 401 not signed in or expired; 403 not allowed; 404 not found;
+        409 already decided or duplicate; 422 invalid input; 423 account locked; 5xx server error.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ApiError' }
+  schemas:
+    ApiError:
+      type: object
+      required: [code, message]
+      properties:
+        code: { type: string, example: not_allowed }
+        message: { type: string }
+    DashboardRole:
+      type: string
+      enum: [analyst, admin, auditor]
+    ThreatType:
+      type: string
+      enum: [credential_harvesting, impersonation, malicious_attachment, other_phishing, spam]
+    Band:
+      type: string
+      enum: [low, medium, high]
+      description: low 0 to 3.9, medium 4 to 6.9, high 7 to 10
+    Status:
+      type: string
+      enum: [held, released, confirmed]
+    Property:
+      type: string
+      enum: [confidentiality, integrity, availability, none]
+      description: Property the threat mainly attacks. "none" is used for spam (fixed impact 0.1).
+    LoginRequest:
+      type: object
+      required: [username, password]
+      properties:
+        username: { type: string, minLength: 1 }
+        password: { type: string, minLength: 1 }
+    Me:
+      type: object
+      required: [username, dashboard_role]
+      properties:
+        username: { type: string }
+        dashboard_role: { $ref: '#/components/schemas/DashboardRole' }
+    AlertSummary:
+      type: object
+      required: [id, received_at, receiver_name, receiver_role, sender, subject, threat_type, likelihood, severity, band, status]
+      properties:
+        id: { type: integer }
+        received_at: { type: string, format: date-time }
+        receiver_name: { type: string }
+        receiver_role: { type: string }
+        sender: { type: string }
+        subject: { type: string }
+        threat_type: { $ref: '#/components/schemas/ThreatType' }
+        likelihood: { type: number, minimum: 0, maximum: 1 }
+        severity: { type: number, minimum: 0, maximum: 10 }
+        band: { $ref: '#/components/schemas/Band' }
+        status: { $ref: '#/components/schemas/Status' }
+    TopWord:
+      type: object
+      required: [word, weight]
+      properties:
+        word: { type: string }
+        weight: { type: number, description: Contribution to the model score (SHAP value) }
+    Decision:
+      type: object
+      required: [decided_by, decided_at, note]
+      properties:
+        decided_by: { type: string }
+        decided_at: { type: string, format: date-time }
+        note: { type: string }
+    AlertDetail:
+      allOf:
+        - $ref: '#/components/schemas/AlertSummary'
+        - type: object
+          required: [reply_to, body_text, links, attachment_names, property_at_risk, impact, rules_fired, top_words, explanation_text, model_version]
+          properties:
+            reply_to: { type: string, nullable: true }
+            body_text: { type: string, description: Plain text only. Never HTML. }
+            links: { type: array, items: { type: string } }
+            attachment_names: { type: array, items: { type: string }, description: Names only. Attachments are never stored. }
+            property_at_risk: { $ref: '#/components/schemas/Property' }
+            impact: { type: number, minimum: 0, maximum: 1 }
+            rules_fired: { type: array, items: { type: string } }
+            top_words: { type: array, items: { $ref: '#/components/schemas/TopWord' } }
+            explanation_text: { type: string }
+            model_version: { type: string }
+            decision: { allOf: [{ $ref: '#/components/schemas/Decision' }], nullable: true }
+    AlertPage:
+      type: object
+      required: [items, page, page_size, total]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/AlertSummary' } }
+        page: { type: integer }
+        page_size: { type: integer }
+        total: { type: integer }
+    DecisionRequest:
+      type: object
+      required: [note]
+      properties:
+        note: { type: string, minLength: 10, description: Required. At least 10 characters after trimming. }
+    AuditEntry:
+      type: object
+      required: [id, timestamp, username, action, target_type, target_id, details]
+      properties:
+        id: { type: integer }
+        timestamp: { type: string, format: date-time }
+        username: { type: string }
+        action: { type: string }
+        target_type: { type: string }
+        target_id: { type: string }
+        details: { type: string }
+    AuditPage:
+      type: object
+      required: [items, page, page_size, total]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/AuditEntry' } }
+        page: { type: integer }
+        page_size: { type: integer }
+        total: { type: integer }
+    AuditVerifyResult:
+      type: object
+      required: [intact, rows_checked]
+      properties:
+        intact: { type: boolean }
+        rows_checked: { type: integer }
+        first_broken_row: { type: integer, nullable: true }
+    UserAccount:
+      type: object
+      required: [id, username, dashboard_role, failed_attempts, locked]
+      properties:
+        id: { type: integer }
+        username: { type: string }
+        dashboard_role: { $ref: '#/components/schemas/DashboardRole' }
+        failed_attempts: { type: integer }
+        locked: { type: boolean }
+    UserCreate:
+      type: object
+      required: [username, password, dashboard_role]
+      properties:
+        username: { type: string, minLength: 3 }
+        password: { type: string, minLength: 12, description: Minimum length is enforced. Stored only as a salted Argon2 hash. }
+        dashboard_role: { $ref: '#/components/schemas/DashboardRole' }
+    UserPatch:
+      type: object
+      properties:
+        dashboard_role: { $ref: '#/components/schemas/DashboardRole' }
+        locked: { type: boolean }
+    StaffRole:
+      type: object
+      required: [id, name, confidentiality_weight, integrity_weight, availability_weight]
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        confidentiality_weight: { type: number, minimum: 0, maximum: 1 }
+        integrity_weight: { type: number, minimum: 0, maximum: 1 }
+        availability_weight: { type: number, minimum: 0, maximum: 1 }
+    ModelResult:
+      type: object
+      required: [version]
+      properties:
+        version: { type: string, enum: [v1, v2, v3] }
+        trained_at: { type: string, format: date-time, nullable: true }
+        f1_clean: { type: number, nullable: true }
+        false_positive_rate: { type: number, nullable: true }
+        accuracy_seen_types: { type: number, nullable: true, description: Alteration types A and B }
+        accuracy_unseen_types: { type: number, nullable: true, description: Alteration types C and D }
+    IngestResult:
+      type: object
+      required: [accepted, message]
+      properties:
+        accepted: { type: integer }
+        message: { type: string }
